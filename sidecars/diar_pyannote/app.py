@@ -158,6 +158,13 @@ def _load_model() -> None:
         _load_error = f"{type(exc).__name__}: {exc}"
         _state = "failed"
         logger.exception("model load failed")
+    finally:
+        # This frame outlives the call. The first load runs the heavy imports
+        # beneath it, an import-time frame down there is never released, and
+        # it pins its callers through f_back. Locals left bound here would
+        # keep the first pipeline on the GPU through every idle unload, so the
+        # module globals must hold the only references.
+        pipeline = embedding = None
     _record_load_result()
 
 
@@ -207,7 +214,13 @@ def _watchdog_tick() -> None:
             gc.collect()
             torch.cuda.empty_cache()
             _state = "idle"
-            logger.info("idle for %ss; model unloaded", IDLE_UNLOAD_SECONDS)
+            # The leftover is logged so a stray reference that keeps the
+            # model allocated shows up instead of a bare "unloaded".
+            logger.info(
+                "idle for %ss; model unloaded (%d MiB of tensors still allocated)",
+                IDLE_UNLOAD_SECONDS,
+                torch.cuda.memory_allocated() >> 20,
+            )
         finally:
             _gpu_lock.release()
 

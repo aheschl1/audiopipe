@@ -139,6 +139,12 @@ def _load_models() -> None:
             global _parakeet_pinned
             _parakeet_pinned = _pin_timestamp_decoding(model)
             _models["parakeet"] = model
+            # This frame outlives the call. The first load runs the nemo
+            # imports beneath it, an import-time frame down there is never
+            # released, and it pins its callers through f_back. A local left
+            # bound here kept the first model on the GPU (~2.6 GB) through
+            # every idle unload, so _models must hold the only reference.
+            del model
             logger.info("parakeet ready (timestamps pinned=%s)", _parakeet_pinned)
         except Exception as exc:
             _load_errors["parakeet"] = f"{type(exc).__name__}: {exc}"
@@ -211,7 +217,13 @@ def _watchdog_tick() -> None:
             gc.collect()
             torch.cuda.empty_cache()
             _state = "idle"
-            logger.info("idle for %ss; models unloaded", IDLE_UNLOAD_SECONDS)
+            # The leftover is logged because "unloaded" used to be printed
+            # while a stray reference kept the whole model allocated.
+            logger.info(
+                "idle for %ss; models unloaded (%d MiB of tensors still allocated)",
+                IDLE_UNLOAD_SECONDS,
+                torch.cuda.memory_allocated() >> 20,
+            )
         finally:
             _gpu_lock.release()
 
