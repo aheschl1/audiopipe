@@ -146,6 +146,8 @@ export default function App() {
   const [unreachable, setUnreachable] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [touring, setTouring] = useState(false)
+  // A visit that opens / on a leftover demo session gets the landing page.
+  const [landing, setLanding] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const { openSession, openAt, openAb } = useNav()
@@ -169,7 +171,9 @@ export default function App() {
         if (data) {
           setMe(data)
           setAuthed(true)
-          if (data.user.email === DEMO_EMAIL && !tourSeen()) setTouring(true)
+          const demo = data.user.email === DEMO_EMAIL
+          if (demo && authed === null && location.pathname === "/") setLanding(true)
+          else if (demo && !tourSeen()) setTouring(true)
         } else if (response.status === 401) {
           setAuthed(false)
         } else {
@@ -202,18 +206,27 @@ export default function App() {
     )
   }
   // Signed out: the landing page at /, the sign-in card at /login, everything else back to /.
-  if (!authed) {
-    if (location.pathname === "/") return <Home onAuthed={() => setAuthed(true)} />
-    if (location.pathname !== "/login") return <Navigate to="/" replace />
+  // A real account goes straight to the dashboard; the demo account can still reach both.
+  const demo = me?.user.email === DEMO_EMAIL
+  const signedIn = () => {
+    setLanding(false)
+    setMe(null) // the session may now belong to someone else
+    setAuthed(true)
+  }
+  if (location.pathname === "/" && (!authed || (demo && landing))) {
+    return <Home onAuthed={signedIn} />
+  }
+  if (location.pathname === "/login" && (!authed || demo)) {
     return (
       <Gate
         onAuthed={() => {
-          if (location.pathname === "/login") navigate("/", { replace: true })
-          setAuthed(true)
+          navigate("/", { replace: true })
+          signedIn()
         }}
       />
     )
   }
+  if (!authed) return <Navigate to="/" replace />
 
   const navLink = (item: NavItem) => {
     const active = item.match(location.pathname)
@@ -261,7 +274,7 @@ export default function App() {
               </>
             }
             items={[
-              ...(me?.user.email === DEMO_EMAIL
+              ...(demo
                 ? [
                     touring
                       ? {
@@ -275,7 +288,7 @@ export default function App() {
                   ]
                 : []),
               {
-                label: me?.user.email === DEMO_EMAIL ? "Exit demo" : "Log out",
+                label: demo ? "Exit demo" : "Log out",
                 onSelect: () => void api.DELETE("/v1/auth/session").finally(() => setAuthed(false)),
               },
             ]}
