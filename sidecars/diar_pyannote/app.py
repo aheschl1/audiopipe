@@ -105,8 +105,8 @@ def _die(reason: str) -> None:
 def _record_load_result() -> None:
     """Backoff and give-up bookkeeping, run after every load attempt."""
     global _ever_loaded, _reload_failures, _retry_after, _last_used
+    _last_used = time.monotonic()
     if _state == "loaded":
-        _last_used = time.monotonic()
         _ever_loaded = True
         _reload_failures = 0
         _retry_after = 0.0
@@ -208,7 +208,9 @@ def _watchdog_tick() -> None:
             logger.info("watchdog retrying failed (re)load ...")
             _load_model()
             return
-        if _state != "loaded" or time.monotonic() - _last_used < IDLE_UNLOAD_SECONDS:
+        # A failed load still pins a CUDA context, which only exiting frees.
+        holding = _state == "loaded" or (IDLE_UNLOAD_EXIT and _state == "failed")
+        if not holding or time.monotonic() - _last_used < IDLE_UNLOAD_SECONDS:
             return
         if not _gpu_lock.acquire(blocking=False):
             return  # inference in flight; not idle after all
