@@ -31,14 +31,16 @@ logger = logging.getLogger("vision")
 app = FastAPI(title="vision")
 
 _model = None  # (processor, model, device, dtype)
+_attempted = False  # a load ran, so the process may hold GPU memory
 _lock = threading.Lock()
 _last_used = time.monotonic()
 
 
 def _load():
-    global _model
+    global _model, _attempted
     if _model is not None:
         return _model
+    _attempted = True
     import torch
     from transformers import AutoModel, AutoProcessor
 
@@ -60,6 +62,7 @@ def _run(fn):
             loaded = _load()
         except Exception as exc:
             logger.exception("model load failed")
+            _last_used = time.monotonic()
             raise HTTPException(503, f"model unavailable: {exc}") from exc
         try:
             return fn(*loaded)
@@ -119,7 +122,7 @@ def _embed_texts(texts: list[str]) -> list[list[float]]:
 def _idle_watchdog() -> None:
     while True:
         time.sleep(15)
-        if _model is not None and time.monotonic() - _last_used > IDLE_EXIT_SECONDS:
+        if _attempted and time.monotonic() - _last_used > IDLE_EXIT_SECONDS:
             if _lock.acquire(blocking=False):
                 logger.info("idle for %ss; exiting to release the GPU", IDLE_EXIT_SECONDS)
                 os._exit(0)

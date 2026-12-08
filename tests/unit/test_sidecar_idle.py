@@ -156,6 +156,38 @@ def test_exit_mode_lazy_idle_never_exits(tagger, monkeypatch) -> None:
     assert exits == []
 
 
+def test_exit_mode_releases_a_failed_load_once_idle(tagger, monkeypatch) -> None:
+    # A load that failed part-way still holds a CUDA context.
+    exits = []
+
+    def fake_exit(code):
+        exits.append(code)
+        raise SystemExit(code)
+
+    monkeypatch.setattr(tagger, "IDLE_UNLOAD_EXIT", True)
+    monkeypatch.setattr(tagger, "IDLE_UNLOAD_SECONDS", 600)
+    monkeypatch.setattr(tagger.os, "_exit", fake_exit)
+    monkeypatch.setattr(tagger, "_state", "failed")
+    tagger._record_load_result()
+    tagger._watchdog_tick()  # the failure restarted the idle clock
+    assert exits == []
+    monkeypatch.setattr(tagger, "_last_used", tagger._last_used - 601)
+    with pytest.raises(SystemExit):
+        tagger._watchdog_tick()
+    assert exits == [0]
+
+
+def test_in_process_mode_keeps_a_failed_cold_load(tagger, monkeypatch) -> None:
+    exits = []
+    monkeypatch.setattr(tagger, "IDLE_UNLOAD_SECONDS", 1)
+    monkeypatch.setattr(tagger.os, "_exit", lambda code: exits.append(code))
+    monkeypatch.setattr(tagger, "_state", "failed")
+    monkeypatch.setattr(tagger, "_last_used", 0.0)
+    tagger._watchdog_tick()
+    assert exits == []
+    assert tagger._state == "failed"
+
+
 def test_exit_mode_starts_lazy_and_healthy(tagger, monkeypatch) -> None:
     spawned = []
 
